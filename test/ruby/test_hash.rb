@@ -2572,6 +2572,30 @@ class TestHashOnly < Test::Unit::TestCase
     assert_equal({a: 1}, h)
   end
 
+  def test_rehash_hash_starts_iteration
+    [0, 20].each do |n|
+      fiber = nil
+      resuming = false
+      key = Object.new
+      key.define_singleton_method(:hash) do
+        if resuming
+          resuming = false
+          fiber.resume
+        end
+        0
+      end
+      h = Hash.new(capacity: n)
+      h[key] = 0
+      n.times { |i| h[i] = i }
+      visited = []
+      fiber = Fiber.new { h.each_key { |k| visited << k; Fiber.yield } }
+      resuming = true
+      assert_raise(RuntimeError) { h.rehash }
+      fiber.resume while fiber.alive?
+      assert_equal([key, *0...n], visited)
+    end
+  end
+
   def test_lookup_eql_clears_table
     h = nil
     clearing = false
