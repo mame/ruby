@@ -2541,6 +2541,18 @@ class TestHashOnly < Test::Unit::TestCase
     end
   end
 
+  def test_initialize_capacity_during_iteration
+    h = {a: 1}
+    h.transform_values! do |v|
+      h.clear
+      h.__send__(:initialize, capacity: 100)
+      2
+    end
+    assert_equal(0, h.size)
+    h[:b] = 3
+    assert_equal({b: 3}, h)
+  end
+
   def test_lookup_eql_clears_table
     h = nil
     clearing = false
