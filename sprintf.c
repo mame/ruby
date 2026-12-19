@@ -155,6 +155,7 @@ format_args_check(VALUE ary, int argc, const VALUE *argv)
         p = t; \
     } \
     (val) = NUM2INT(tmp); \
+    SYNC_FMT_PTR(); \
 } while (0)
 
 static const char *
@@ -251,7 +252,7 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
 {
     enum {default_float_precision = 6};
     rb_encoding *enc;
-    const char *p, *end;
+    const char *p, *end, *fmt_ptr;
     char *buf;
     rb_len_t blen, bsiz;
     VALUE result;
@@ -302,8 +303,15 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
     rb_must_asciicompat(fmt);
     orig = fmt;
     fmt = rb_str_tmp_frozen_acquire(fmt);
-    p = RSTRING_PTR(fmt);
+    fmt_ptr = p = RSTRING_PTR(fmt);
     end = p + RSTRING_LEN(fmt);
+
+#define SYNC_FMT_PTR() do { \
+        const char *new_fmt_ptr = RSTRING_PTR(fmt); \
+        p = new_fmt_ptr + (p - fmt_ptr); \
+        end = new_fmt_ptr + RSTRING_LEN(fmt); \
+        fmt_ptr = new_fmt_ptr; \
+    } while (0)
     blen = 0;
     bsiz = 120;
     result = rb_str_buf_new(bsiz);
@@ -415,10 +423,16 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                 }
                 CHECKNAMEARG(start, len, enc);
                 get_hash(&hash, argc, argv);
+                SYNC_FMT_PTR();
+                start = p - len + 1;
                 sym = rb_check_symbol_cstr(start + 1,
                                            len - 2 /* without parenthesis */,
                                            enc);
-                if (!NIL_P(sym)) nextvalue = rb_hash_lookup2(hash, sym, Qundef);
+                if (!NIL_P(sym)) {
+                    nextvalue = rb_hash_lookup2(hash, sym, Qundef);
+                    SYNC_FMT_PTR();
+                    start = p - len + 1;
+                }
                 if (UNDEF_P(nextvalue)) {
                     if (NIL_P(sym)) {
                         sym = rb_sym_intern(start + 1,
@@ -426,6 +440,8 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                                             enc);
                     }
                     nextvalue = rb_hash_default_value(hash, sym);
+                    SYNC_FMT_PTR();
+                    start = p - len + 1;
                     if (NIL_P(nextvalue)) {
                         rb_key_err_raise(rb_enc_sprintf(enc, "key%.*s not found", len, start), hash, sym);
                     }
@@ -483,6 +499,7 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                 int n, encidx = 0;
 
                 tmp = rb_check_string_type(val);
+                SYNC_FMT_PTR();
                 if (!NIL_P(tmp)) {
                     flags |= FPREC;
                     prec = 1;
@@ -490,6 +507,7 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                     goto format_s1;
                 }
                 n = NUM2INT(val);
+                SYNC_FMT_PTR();
                 if (n >= 0) {
                     n = rb_enc_codelen((c = n), enc);
                     encidx = rb_ascii8bit_appendable_encoding_index(enc, c);
@@ -532,6 +550,7 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                 else {
                     str = rb_obj_as_string(arg);
                 }
+                SYNC_FMT_PTR();
               format_s1:
                 len = RSTRING_LEN(str);
                 rb_str_set_len(result, blen);
@@ -641,6 +660,7 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                     break;
                   default:
                     val = rb_Integer(val);
+                    SYNC_FMT_PTR();
                     goto bin_retry;
                 }
 
@@ -919,6 +939,7 @@ rb_str_format_ary(int argc, const VALUE *argv, VALUE fmt, VALUE ary)
                 double fval;
 
                 fval = RFLOAT_VALUE(rb_Float(val));
+                SYNC_FMT_PTR();
                 if (!isfinite(fval)) {
                     const char *expr;
                     int need;

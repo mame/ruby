@@ -13565,18 +13565,19 @@ rb_str_enumerate_chars(VALUE str, VALUE ary)
     rb_encoding *enc;
 
     str = rb_str_new_frozen(str);
-    ptr = RSTRING_PTR(str);
     len = RSTRING_LEN(str);
     enc = rb_enc_get(str);
 
     if (ENC_CODERANGE_CLEAN_P(ENC_CODERANGE(str))) {
         for (i = 0; i < len; i += n) {
+            ptr = RSTRING_PTR(str);
             n = rb_enc_fast_mbclen(ptr + i, ptr + len, enc);
             ENUM_ELEM(ary, rb_str_subseq(str, i, n));
         }
     }
     else {
         for (i = 0; i < len; i += n) {
+            ptr = RSTRING_PTR(str);
             n = rb_enc_mbclen(ptr + i, ptr + len, enc);
             ENUM_ELEM(ary, rb_str_subseq(str, i, n));
         }
@@ -13647,6 +13648,7 @@ rb_str_enumerate_codepoints(VALUE str, VALUE ary)
     VALUE orig = str;
     int n;
     unsigned int c;
+    rb_len_t i, len;
     const char *ptr, *end;
     rb_encoding *enc;
     int enc_asciicompat;
@@ -13655,12 +13657,13 @@ rb_str_enumerate_codepoints(VALUE str, VALUE ary)
         return rb_str_enumerate_bytes(str, ary);
 
     str = rb_str_new_frozen(str);
-    ptr = RSTRING_PTR(str);
-    end = RSTRING_END(str);
+    len = RSTRING_LEN(str);
     enc = STR_ENC_GET(str);
     enc_asciicompat = rb_enc_asciicompat(enc);
 
-    while (ptr < end) {
+    for (i = 0; i < len; i += n) {
+        ptr = RSTRING_PTR(str) + i;
+        end = RSTRING_PTR(str) + len;
         /* Fast path: ASCII byte in an ASCII-compatible encoding is its own codepoint;
          * skip rb_enc_codepoint_len and return the byte directly.
          */
@@ -13668,7 +13671,6 @@ rb_str_enumerate_codepoints(VALUE str, VALUE ary)
         c = (enc_asciicompat && ISASCII(*ptr)) ?
             (unsigned char)*ptr : rb_enc_codepoint_len(ptr, end, &n, enc);
         ENUM_ELEM(ary, UINT2NUM(c));
-        ptr += n;
     }
     RB_GC_GUARD(str);
     if (ary)
@@ -13848,18 +13850,16 @@ enumerate_grapheme_clusters(VALUE v)
 {
     struct enumerate_grapheme_clusters_args *args = (struct enumerate_grapheme_clusters_args *)v;
     VALUE str = args->str;
-    const char *ptr0, *ptr, *end;
+    rb_len_t pos = 0, slen = RSTRING_LEN(str);
 
-    ptr0 = ptr = RSTRING_PTR(str);
-    end = RSTRING_END(str);
-
-    while (ptr < end) {
+    while (pos < slen) {
+        const char *ptr = RSTRING_PTR(str);
         OnigPosition len = onig_match(args->reg_grapheme_cluster,
-                                      (const OnigUChar *)ptr, (const OnigUChar *)end,
-                                      (const OnigUChar *)ptr, NULL, 0);
+                                      (const OnigUChar *)ptr + pos, (const OnigUChar *)ptr + slen,
+                                      (const OnigUChar *)ptr + pos, NULL, 0);
         if (len <= 0) break;
-        ENUM_ELEM(args->ary, rb_str_subseq(str, ptr-ptr0, len));
-        ptr += len;
+        ENUM_ELEM(args->ary, rb_str_subseq(str, pos, len));
+        pos += len;
     }
 
     return Qnil;
