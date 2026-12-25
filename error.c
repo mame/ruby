@@ -3789,16 +3789,57 @@ warn_unchilled_literal_deferred(VALUE mesg)
     return rb_warn_category(mesg, rb_warning_category_to_name(category));
 }
 
+/* pending_unchilled_warnings is a flat list of [mesg, thread, ...]. */
+static VALUE
+shift_unchilled_literal_warning(VALUE pending, rb_thread_t *th)
+{
+    bool rest = false;
+    VALUE mesg = Qundef;
+    long i = 0;
+
+    while (i + 1 < RARRAY_LEN(pending)) {
+        rb_thread_t *owner = rb_thread_ptr(RARRAY_AREF(pending, i + 1));
+        if (owner->status == THREAD_KILLED || (owner == th && UNDEF_P(mesg))) {
+            VALUE m = rb_ary_delete_at(pending, i);
+            rb_ary_delete_at(pending, i);
+            if (owner == th) mesg = m;
+            continue;
+        }
+        if (owner != th) {
+            RUBY_VM_SET_POSTPONED_JOB_INTERRUPT(owner->ec);
+            rest = true;
+        }
+        i += 2;
+    }
+    if (rest) {
+        RUBY_ATOMIC_OR(th->ractor->postponed_job_triggered_bits, ((rb_atomic_t)1UL) << unchilled_warning_job);
+    }
+    return mesg;
+}
+
 static void
 flush_unchilled_literal_warnings(void *unused)
 {
     VALUE pending = rb_ractor_local_storage_value(pending_unchilled_warnings);
     if (NIL_P(pending)) return;
 
-    while (RARRAY_LEN(pending) > 0) {
+    rb_thread_t *th = GET_THREAD();
+    bool raised = false;
+    VALUE mesg;
+
+    while (!UNDEF_P(mesg = shift_unchilled_literal_warning(pending, th))) {
         int state;
-        rb_protect(warn_unchilled_literal_deferred, rb_ary_shift(pending), &state);
-        if (state) rb_set_errinfo(Qnil);
+        if (raised) continue;
+        rb_protect(warn_unchilled_literal_deferred, mesg, &state);
+        if (state) {
+            VALUE err = rb_errinfo();
+            rb_set_errinfo(Qnil);
+            if (state == TAG_RAISE || state == TAG_FATAL) {
+                rb_threadptr_pending_interrupt_enque(th, err);
+                rb_threadptr_interrupt(th);
+                raised = true;
+            }
+        }
     }
 }
 
@@ -4398,6 +4439,7 @@ rb_warn_unchilled_literal(VALUE obj)
             rb_ractor_local_storage_value_set(pending_unchilled_warnings, pending);
         }
         rb_ary_push(pending, mesg);
+        rb_ary_push(pending, rb_thread_current());
         rb_postponed_job_trigger_for_ractor(unchilled_warning_job, rb_ractor_self(GET_RACTOR()));
     }
 }

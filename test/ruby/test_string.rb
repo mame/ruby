@@ -1305,6 +1305,58 @@ class TestString < Test::Unit::TestCase
     assert_equal("abcdefghijxyz", seen)
   end
 
+  def test_chilled_string_warning_exception
+    return unless @cls == String
+
+    target = eval('"abcdefghij"')
+    other = eval('"abcdefghij"')
+    count = 0
+    hook = proc do |message|
+      count += 1
+      raise "deprecated"
+    end
+    EnvUtil.with_chilled_string_warning(hook) do
+      e = assert_raise(RuntimeError) do
+        target << "xyz"; other << "xyz"
+      end
+      assert_equal("deprecated", e.message)
+      assert_equal("abcdefghijxyz", target)
+      assert_equal("abcdefghijxyz", other)
+      Thread.pass
+      assert_equal(1, count)
+    end
+  end
+
+  def test_chilled_string_warning_exception_thread
+    return unless @cls == String
+
+    target = eval('"abcdefghij"')
+    threads = []
+    hook = proc do |message|
+      threads << Thread.current
+      raise "deprecated"
+    end
+    EnvUtil.with_chilled_string_warning(hook) do
+      stop = false
+      bystander = Thread.new do
+        Thread.pass until stop
+        :ok
+      end
+      modifier = Thread.new do
+        Thread.current.report_on_exception = false
+        target << "xyz"; Thread.pass
+        :ok
+      end
+      assert_raise(RuntimeError) {modifier.value}
+      stop = true
+      assert_equal(:ok, bystander.value)
+      assert_equal([modifier], threads)
+    ensure
+      stop = true
+      bystander&.join
+    end
+  end
+
   def test_bit_error_messages
     # A message shows the offending Fixnum, as "index 5 out of string" does.
     assert_raise_with_message(IndexError, "bit offset 8 out of string") { S("\x00").bit_set(8) }
